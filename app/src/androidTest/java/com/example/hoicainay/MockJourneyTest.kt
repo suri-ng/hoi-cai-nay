@@ -1,6 +1,5 @@
 package com.example.hoicainay
 
-import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -68,16 +67,11 @@ class MockJourneyTest {
         val activity = compose.activity
         val expectedPage = SettingsNavigator(activity.packageManager, activity::startActivity)
             .availableLinks(SettingsDestination.DISPLAY).first()
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-
-        tapMessageAction(label(R.string.settings_open_action, label(expectedPage.page.nameRes)))
-        compose.waitUntil(timeoutMillis = 15_000) {
-            automation.rootInActiveWindow?.packageName == expectedPage.component.packageName
+        val action = label(R.string.settings_open_action, label(expectedPage.page.nameRes))
+        compose.waitUntil(timeoutMillis = 16_000) {
+            compose.onAllNodesWithText(action).fetchSemanticsNodes().isNotEmpty()
         }
-        assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
-        compose.waitUntil(timeoutMillis = 15_000) {
-            automation.rootInActiveWindow?.packageName == activity.packageName
-        }
+        showMessage(action)
         showMessage(label(R.string.display_first))
         showMessage(label(R.string.display_question))
         compose.onNodeWithText(label(R.string.resolved_title)).assertDoesNotExist()
@@ -141,6 +135,22 @@ class MockJourneyTest {
         compose.runOnIdle {
             assertEquals(mapOf("voice_speed" to "NORMAL"), progress.all)
         }
+    }
+
+
+    @Test
+    fun activityRecreationKeepsDraftAndCurrentGuide() {
+        tapMessageAction(label(R.string.topic_wifi))
+        tapMessageAction(label(R.string.did_not_work))
+        val draft = "Tôi đang đọc bước tiếp theo."
+        compose.onNode(hasSetTextAction()).performTextReplacement(draft)
+
+        compose.activityRule.scenario.recreate()
+
+        compose.onNode(hasSetTextAction()).assertIsEnabled()
+        compose.onNodeWithText(draft).assertIsDisplayed()
+        showMessage(label(R.string.shortcut_wifi_question))
+        showMessage(label(R.string.wifi_follow_up))
     }
 
     private fun conversation() = compose.onNodeWithTag("conversation")

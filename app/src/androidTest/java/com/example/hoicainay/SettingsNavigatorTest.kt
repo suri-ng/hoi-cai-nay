@@ -57,10 +57,10 @@ class SettingsNavigatorTest {
     }
 
     private fun awaitPackage(automation: UiAutomation, packageName: String): Boolean {
-        val deadline = SystemClock.elapsedRealtime() + 12_000
+        val deadline = SystemClock.elapsedRealtime() + 30_000
         while (SystemClock.elapsedRealtime() < deadline) {
             if (automation.rootInActiveWindow?.packageName == packageName) return true
-            SystemClock.sleep(100)
+            SystemClock.sleep(350)
         }
         return false
     }

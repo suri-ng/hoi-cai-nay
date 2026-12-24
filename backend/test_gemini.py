@@ -1,11 +1,14 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
-from gemini import DEFAULT_MODEL, GeminiAssistProvider, GeminiConfig, INTERACTIONS_URL
+from gemini import APP_CONTRACT, DEFAULT_MODEL, GeminiAssistProvider, GeminiConfig, INTERACTIONS_URL
+from main import app
 from provider import ProviderUnavailable
 from schemas import AssistRequest, ContextTurn
 
@@ -41,6 +44,45 @@ class GeminiAdapterTest(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(result.status, "guide")
         self.assertEqual(result.guide_id, "sound")
+
+    async def test_assist_loads_prompt_at_startup_and_forwards_it_to_gemini(self):
+        question = "Tôi bực quá, điện thoại lại không kêu khi con gọi."
+        reply = {
+            "status": "clarify",
+            "message": "Bỏ lỡ cuộc gọi dễ làm mình bực. Điện thoại có rung khi con gọi không?",
+            "options": ["Có rung", "Không rung"],
+        }
+
+        with tempfile.TemporaryDirectory() as folder:
+            local_prompt = os.environ.get("HOICAINAY_TEST_PROMPT_FILE")
+            prompt_file = Path(local_prompt) if local_prompt else Path(folder) / "prompt.md"
+            if local_prompt is None:
+                prompt_file.write_text("Trả lời bằng tiếng Việt. Ghi nhận sự bực bội.", encoding="utf-8")
+            prompt = prompt_file.read_text(encoding="utf-8-sig").strip()
+            self.assertTrue(prompt)
+
+            def handle(request):
+                self.assertEqual(str(request.url), INTERACTIONS_URL)
+                self.assertEqual(request.headers["x-goog-api-key"], "fixture-key")
+                body = json.loads(request.content)
+                self.assertEqual(body["system_instruction"], f"{prompt}\n\n{APP_CONTRACT}")
+                self.assertEqual(json.loads(body["input"]), {"question": question})
+                return self.reply(reply)
+
+            fake_gemini = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+            ) as api:
+                with patch.dict(os.environ, {
+                    "HOICAINAY_ASSIST_PROVIDER": "gemini",
+                    "HOICAINAY_SYSTEM_PROMPT_FILE": str(prompt_file),
+                    "GEMINI_API_KEY": "fixture-key",
+                }, clear=True), patch("main.httpx.AsyncClient", return_value=fake_gemini):
+                    async with app.router.lifespan_context(app):
+                        response = await api.post("/assist", json={"question": question})
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), reply)
 
     async def test_accepts_clarification_with_distinct_choices(self):
         provider = self.provider(lambda _: self.reply({

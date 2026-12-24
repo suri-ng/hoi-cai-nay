@@ -57,6 +57,30 @@ class AssistRepositoryTest {
     }
 
     @Test
+    fun sendsOneConfirmedImageAndAcceptsScreenStepsOnlyForThatRequest() = runBlocking {
+        val body = """{"status":"screen","message":"Ảnh có thể là phần Wi-Fi.","steps":["Xem **Wi-Fi**."]}"""
+        server.enqueue(json(body))
+        server.enqueue(json(body))
+        val repository = repository()
+        val question = "Tôi nên bấm gì?"
+        val result = repository.ask(question, screenshotJpeg = byteArrayOf(1, 2, 3))
+
+        assertEquals(AssistResult.Screen("Ảnh có thể là phần Wi-Fi.", listOf("Xem **Wi-Fi**.")), result)
+        val withImage = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals(buildJsonObject {
+            put("question", question)
+            put("screenshot", buildJsonObject {
+                put("mime_type", "image/jpeg")
+                put("data", "AQID")
+            })
+        }, Json.parseToJsonElement(withImage.body.readUtf8()))
+
+        assertEquals(AssistResult.Unavailable, repository.ask(question))
+        val withoutImage = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals(buildJsonObject { put("question", question) }, Json.parseToJsonElement(withoutImage.body.readUtf8()))
+    }
+
+    @Test
     fun opensOnlyTheVerifiedRingtoneStep() = runBlocking {
         val repository = repository()
         server.enqueue(json("""{"status":"guide","guide_id":"sound","step_id":"ringtone","message":"Kiểm tra nhạc chuông nhé."}"""))
