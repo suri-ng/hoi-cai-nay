@@ -55,13 +55,15 @@ internal fun HoiCaiNayNavHost(assistant: AssistantViewModel = viewModel()) {
                     state = state,
                     active = entry?.destination?.route == HOME,
                     settingsNavigator = settingsNavigator,
-                    onBeforeOpeningSettings = {
+                    onBeforeLeavingChat = {
                         focus.clearFocus()
                         keyboard?.hide()
                     },
                     onQuestionChange = assistant::editQuestion,
-                    onSend = {
-                        if (assistant.submitQuestion()) {
+                    onScreenshotSelected = assistant::selectScreenshot,
+                    onRemoveScreenshot = assistant::removeScreenshot,
+                    onSend = { screenshot ->
+                        if (assistant.submitQuestion(screenshot)) {
                             focus.clearFocus()
                             keyboard?.hide()
                         }
@@ -71,6 +73,7 @@ internal fun HoiCaiNayNavHost(assistant: AssistantViewModel = viewModel()) {
                     onClarify = assistant::clarify,
                     onStopReply = assistant::stopReply,
                     onRetry = assistant::retryReply,
+                    onResumeGuide = assistant::resumeGuide,
                     onPreferences = { navController.navigate(PREFERENCES) { launchSingleTop = true } }
                 )
             }

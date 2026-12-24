@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -15,6 +16,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import com.example.hoicainay.R
 import com.example.hoicainay.device.SettingsDestination
 import com.example.hoicainay.device.SettingsNavigator
@@ -55,6 +60,24 @@ internal fun GuidanceReply(
             }
         }
     }
+}
+
+private val boldLabel = Regex("[*][*]([^*]+)[*][*]")
+
+@Composable
+internal fun ScreenReplyText(text: String, modifier: Modifier = Modifier) {
+    val formatted = remember(text) {
+        buildAnnotatedString {
+            var start = 0
+            for (match in boldLabel.findAll(text)) {
+                append(text.substring(start, match.range.first))
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groupValues[1]) }
+                start = match.range.last + 1
+            }
+            append(text.substring(start))
+        }
+    }
+    Text(formatted, modifier, style = MaterialTheme.typography.bodyLarge)
 }
 
 @Composable

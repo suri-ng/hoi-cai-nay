@@ -1,14 +1,15 @@
 package com.example.hoicainay.ui.assistant
 
 import android.content.Context
+import android.content.SharedPreferences
 
 internal data class SavedGuideProgress(
     val session: GuideSession?,
     val voiceSpeed: VoiceSpeed = VoiceSpeed.NORMAL
 )
 
-internal class GuideProgressStore(context: Context) {
-    private val preferences = context.getSharedPreferences("offline_guidance", Context.MODE_PRIVATE)
+internal class GuideProgressStore(private val preferences: SharedPreferences) {
+    constructor(context: Context) : this(context.getSharedPreferences("offline_guidance", Context.MODE_PRIVATE))
 
     fun load(): SavedGuideProgress? {
         val values = preferences.all

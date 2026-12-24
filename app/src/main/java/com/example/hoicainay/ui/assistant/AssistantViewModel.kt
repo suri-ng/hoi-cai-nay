@@ -1,6 +1,7 @@
 package com.example.hoicainay.ui.assistant
 
 import android.app.Application
+import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.StringRes
 import androidx.core.os.BundleCompat
@@ -14,11 +15,13 @@ import com.example.hoicainay.network.AssistResult
 import com.example.hoicainay.network.AssistRole
 import com.example.hoicainay.network.AssistTurn
 import com.example.hoicainay.network.MAX_ASSIST_HISTORY
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class VoiceSpeed(@get:StringRes val label: Int, val rate: Float) {
     SLOW(R.string.speed_slow, 0.8f),
@@ -27,11 +30,12 @@ internal enum class VoiceSpeed(@get:StringRes val label: Int, val rate: Float) {
 }
 
 internal sealed interface ChatMessage {
-    data class User(val text: String) : ChatMessage
+    data class User(val text: String, val includedScreenshot: Boolean = false) : ChatMessage
     data class Guidance(val session: GuideSession, val introduction: String? = null) : ChatMessage
     data class Completion(val outcome: GuideEnd) : ChatMessage
     data class Clarification(val message: String, val options: List<String>) : ChatMessage
     data class Unsupported(val message: String? = null) : ChatMessage
+    data class Screen(val message: String, val steps: List<String>, val guideToResume: GuideSession?) : ChatMessage
     data object Waiting : ChatMessage
     data object Stopped : ChatMessage
     data object ServiceUnavailable : ChatMessage
@@ -43,32 +47,81 @@ private const val LEGACY_STATE_KEY = "mock_assistant"
 internal data class AssistantUiState(
     val question: String = "",
     val messages: List<ChatMessage> = emptyList(),
-    val voiceSpeed: VoiceSpeed = VoiceSpeed.NORMAL
+    val voiceSpeed: VoiceSpeed = VoiceSpeed.NORMAL,
+    val screenshot: ScreenshotAttachment? = null,
+    val preparingScreenshot: Boolean = false,
+    val screenshotError: Boolean = false
 ) {
     val awaitingReply: Boolean get() = messages.lastOrNull() == ChatMessage.Waiting
+    val canSend: Boolean get() = question.isNotBlank() && !awaitingReply && !preparingScreenshot
+
+    fun guideToSave(): GuideSession? {
+        val unfinished = awaitingReply || messages.lastOrNull() == ChatMessage.Stopped
+        val index = messages.lastIndex - if (unfinished) 2 else 0
+        return messages.getOrNull(index).guideSession()
+    }
+}
+
+private fun ChatMessage?.guideSession(): GuideSession? = when (this) {
+    is ChatMessage.Guidance -> session
+    is ChatMessage.Screen -> guideToResume
+    else -> null
 }
 
 internal class AssistantViewModel(
     application: Application,
-    savedStateHandle: SavedStateHandle
+    savedStateHandle: SavedStateHandle,
+    private val store: GuideProgressStore,
+    private val requestAssist: suspend (String, List<AssistTurn>, GuideTopic?, ByteArray?) -> AssistResult
 ) : AndroidViewModel(application) {
-    private val store = GuideProgressStore(application)
-    private val repository = AssistRepository(BuildConfig.ASSIST_BASE_URL)
+    constructor(application: Application, savedStateHandle: SavedStateHandle) : this(
+        application,
+        savedStateHandle,
+        GuideProgressStore(application),
+        AssistRepository(BuildConfig.ASSIST_BASE_URL)::ask
+    )
     private val mutableState = MutableStateFlow(restore(savedStateHandle.remove<Bundle>(LEGACY_STATE_KEY)))
     val state = mutableState.asStateFlow()
     private var requestJob: Job? = null
+    private var screenshotJob: Job? = null
 
     fun editQuestion(question: String) {
         val current = mutableState.value
         mutableState.value = current.copy(question = question.take(MAX_QUESTION_LENGTH))
     }
 
-    fun submitQuestion(): Boolean {
+    fun selectScreenshot(uri: Uri) {
         val current = mutableState.value
-        val question = current.question.trim()
-        if (question.isEmpty() || current.awaitingReply) return false
+        if (current.awaitingReply || current.preparingScreenshot) return
 
-        send(current.copy(question = ""), question)
+        mutableState.value = current.copy(preparingScreenshot = true, screenshotError = false)
+        screenshotJob = viewModelScope.launch {
+            val screenshot = prepareScreenshot(getApplication<Application>().contentResolver, uri)
+            ensureActive()
+            val latest = mutableState.value
+            mutableState.value = latest.copy(
+                screenshot = screenshot ?: latest.screenshot,
+                preparingScreenshot = false,
+                screenshotError = screenshot == null
+            )
+            screenshotJob = null
+        }
+    }
+
+    fun removeScreenshot() {
+        screenshotJob?.cancel()
+        screenshotJob = null
+        mutableState.value = mutableState.value.copy(
+            screenshot = null, preparingScreenshot = false, screenshotError = false
+        )
+    }
+
+    fun submitQuestion(approvedScreenshot: ScreenshotAttachment? = null): Boolean {
+        val current = mutableState.value
+        if (!current.canSend || current.screenshot !== approvedScreenshot) return false
+
+        val draft = current.copy(question = "", screenshot = null, screenshotError = false)
+        send(draft, current.question.trim(), approvedScreenshot?.jpeg)
         return true
     }
 
@@ -100,25 +153,37 @@ internal class AssistantViewModel(
         send(current.copy(messages = messages.dropLast(tailSize)), question)
     }
 
-    private fun send(current: AssistantUiState, question: String) {
+    private fun send(current: AssistantUiState, question: String, screenshotJpeg: ByteArray? = null) {
         val conversation = current.messages
-        val activeGuide = (conversation.lastOrNull() as? ChatMessage.Guidance)?.session?.guide?.topic
-        mutableState.value = current.copy(messages = conversation + ChatMessage.User(question) + ChatMessage.Waiting)
+        val activeSession = conversation.lastOrNull().guideSession()
+        val outbound = ChatMessage.User(question, includedScreenshot = screenshotJpeg != null)
+        mutableState.value = current.copy(messages = conversation + outbound + ChatMessage.Waiting)
+        val history = history(conversation)
         requestJob = viewModelScope.launch {
-            val result = repository.ask(question, history(conversation), activeGuide)
+            val result = withContext(Dispatchers.IO) {
+                requestAssist(question, history, activeSession?.guide?.topic, screenshotJpeg)
+            }
             ensureActive()
+            requestJob = null
             val reply = when (result) {
                 is AssistResult.Guide -> {
                     val guide = OfflineGuides[result.topic]
                     ChatMessage.Guidance(guide.resume(result.stepId) ?: guide.start(), result.message)
                 }
                 is AssistResult.Clarification -> ChatMessage.Clarification(result.message, result.options)
+                is AssistResult.Screen -> ChatMessage.Screen(result.message, result.steps, activeSession)
                 is AssistResult.Unsupported -> localReply(question, conversation, result.message)
-                AssistResult.Disabled, AssistResult.Unavailable -> localReply(question, conversation)
+                AssistResult.Disabled, AssistResult.Unavailable -> localReply(
+                    question,
+                    conversation,
+                    resumeIfUnmatched = activeSession.takeIf { screenshotJpeg != null }
+                )
             }
             val latest = mutableState.value
             val previous = latest.messages.dropLast(1)
-            val messages = if (result == AssistResult.Unavailable) {
+            val messages = if (result == AssistResult.Unavailable ||
+                (result == AssistResult.Disabled && screenshotJpeg != null)
+            ) {
                 previous + ChatMessage.ServiceUnavailable + reply
             } else {
                 previous + reply
@@ -139,6 +204,9 @@ internal class AssistantViewModel(
                     AssistTurn(AssistRole.ASSISTANT, text)
                 }
                 is ChatMessage.Clarification -> AssistTurn(AssistRole.ASSISTANT, message.message)
+                is ChatMessage.Screen -> AssistTurn(
+                    AssistRole.ASSISTANT, (listOf(message.message) + message.steps).joinToString(" ")
+                )
                 is ChatMessage.Unsupported -> AssistTurn(
                     AssistRole.ASSISTANT, message.message ?: app.getString(R.string.question_unsupported)
                 )
@@ -170,6 +238,14 @@ internal class AssistantViewModel(
         update(current.copy(messages = current.messages + ChatMessage.User(label) + reply))
     }
 
+    fun resumeGuide(replyIndex: Int) {
+        val current = mutableState.value
+        if (replyIndex != current.messages.lastIndex) return
+        val session = (current.messages.lastOrNull() as? ChatMessage.Screen)?.guideToResume ?: return
+        val label = getApplication<Application>().getString(R.string.screenshot_resume_guide)
+        update(current.copy(messages = current.messages + ChatMessage.User(label) + ChatMessage.Guidance(session)))
+    }
+
     fun selectVoiceSpeed(speed: VoiceSpeed) {
         update(mutableState.value.copy(voiceSpeed = speed))
     }
@@ -177,7 +253,8 @@ internal class AssistantViewModel(
     private fun localReply(
         question: String,
         conversation: List<ChatMessage>,
-        unsupportedMessage: String? = null
+        unsupportedMessage: String? = null,
+        resumeIfUnmatched: GuideSession? = null
     ): ChatMessage {
         val clarification = conversation.lastOrNull() as? ChatMessage.Clarification
         val topic = GuideTopic.fromQuestion(question) ?: if (clarification != null && question in clarification.options) {
@@ -187,14 +264,12 @@ internal class AssistantViewModel(
             null
         }
         return topic?.let { ChatMessage.Guidance(OfflineGuides[it].start()) }
+            ?: resumeIfUnmatched?.let { ChatMessage.Guidance(it) }
             ?: ChatMessage.Unsupported(unsupportedMessage)
     }
 
     private fun update(state: AssistantUiState) {
-        val unfinished = state.awaitingReply || state.messages.lastOrNull() == ChatMessage.Stopped
-        val replyIndex = state.messages.lastIndex - if (unfinished) 2 else 0
-        val guidance = state.messages.getOrNull(replyIndex) as? ChatMessage.Guidance
-        store.save(SavedGuideProgress(guidance?.session, state.voiceSpeed))
+        store.save(SavedGuideProgress(state.guideToSave(), state.voiceSpeed))
         mutableState.value = state
     }
 

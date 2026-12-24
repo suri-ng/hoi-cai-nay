@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -130,25 +129,6 @@ internal fun AssistantButton(
     ) {
         Text(label, textAlign = TextAlign.Center)
     }
-}
-
-@Composable
-internal fun PreviewDialog(
-    title: String,
-    @StringRes description: Int,
-    @StringRes dismissLabel: Int,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.bodyLarge) },
-        text = { AssistantBody(description) },
-        confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(dismissLabel))
-            }
-        }
-    )
 }
 
 private fun Modifier.paperGrain(color: Color): Modifier = drawWithCache {

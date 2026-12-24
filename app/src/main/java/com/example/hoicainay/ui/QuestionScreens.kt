@@ -40,7 +40,7 @@ internal fun ChatComposer(
 ) {
     val colors = MaterialTheme.colorScheme
     val fieldDescription = stringResource(R.string.question_label)
-    val canSend = state.question.isNotBlank() && !state.awaitingReply
+    val canSend = state.canSend
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
@@ -53,7 +53,11 @@ internal fun ChatComposer(
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onAttach, modifier = Modifier.size(48.dp)) {
+                IconButton(
+                    onClick = onAttach,
+                    enabled = !state.awaitingReply && !state.preparingScreenshot,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     DrawAssistantIcon(
                         icon = AssistantIcon.ATTACH,
                         modifier = Modifier.size(26.dp),

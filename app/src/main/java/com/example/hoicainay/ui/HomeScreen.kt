@@ -1,5 +1,9 @@
 package com.example.hoicainay.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +53,7 @@ import com.example.hoicainay.ui.assistant.AssistantUiState
 import com.example.hoicainay.ui.assistant.ChatMessage
 import com.example.hoicainay.ui.assistant.GuideChoice
 import com.example.hoicainay.ui.assistant.GuideTopic
+import com.example.hoicainay.ui.assistant.ScreenshotAttachment
 import com.example.hoicainay.voice.AssistantVoice
 
 @Composable
@@ -56,14 +61,17 @@ internal fun HomeScreen(
     state: AssistantUiState,
     active: Boolean,
     settingsNavigator: SettingsNavigator?,
-    onBeforeOpeningSettings: () -> Unit,
+    onBeforeLeavingChat: () -> Unit,
     onQuestionChange: (String) -> Unit,
-    onSend: () -> Unit,
+    onScreenshotSelected: (Uri) -> Unit,
+    onRemoveScreenshot: () -> Unit,
+    onSend: (ScreenshotAttachment?) -> Unit,
     onTopic: (GuideTopic, String) -> Unit,
     onAnswer: (Int, GuideChoice, String) -> Unit,
     onClarify: (Int, String) -> Unit,
     onStopReply: () -> Unit,
     onRetry: (Int) -> Unit,
+    onResumeGuide: (Int) -> Unit,
     onPreferences: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -71,6 +79,9 @@ internal fun HomeScreen(
     val context = LocalContext.current.applicationContext
     val voice = remember(context) { AssistantVoice(context) }
     var showScreenshotPreview by rememberSaveable { mutableStateOf(false) }
+    val screenshotPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onScreenshotSelected(uri)
+    }
     var lastMessageCount by rememberSaveable { mutableIntStateOf(state.messages.size) }
     val latestMessage = state.messages.lastOrNull()
     val narration = when (latestMessage) {
@@ -80,6 +91,8 @@ internal fun HomeScreen(
             stringResource(latestMessage.session.step.question)
         ).joinToString(" ")
         is ChatMessage.Clarification -> latestMessage.message
+        is ChatMessage.Screen -> (listOf(latestMessage.message) + latestMessage.steps)
+            .joinToString(" ") { it.replace("**", "") }
         else -> null
     }
     val onNarration: () -> Unit = {
@@ -164,8 +177,13 @@ internal fun HomeScreen(
                 }
                 itemsIndexed(state.messages) { index, message ->
                     val latest = index == state.messages.lastIndex
+                    val screenshotRequest = (state.messages.getOrNull(index - 1) as? ChatMessage.User)
+                        ?.includedScreenshot == true
                     when (message) {
                         is ChatMessage.User -> MessageBubble(outgoing = true) {
+                            if (message.includedScreenshot) {
+                                Text(stringResource(R.string.screenshot_attached), style = MaterialTheme.typography.labelLarge)
+                            }
                             Text(message.text, style = MaterialTheme.typography.bodyLarge)
                         }
                         is ChatMessage.Guidance -> GuidanceReply(
@@ -175,7 +193,7 @@ internal fun HomeScreen(
                             settingsNavigator = settingsNavigator,
                             onBeforeOpeningSettings = {
                                 voice.interrupt()
-                                onBeforeOpeningSettings()
+                                onBeforeLeavingChat()
                             },
                             onAnswer = { choice, label ->
                                 voice.interrupt()
@@ -215,20 +233,46 @@ internal fun HomeScreen(
                             }
                             if (latest) TopicSuggestions(onTopic = sendTopic)
                         }
+                        is ChatMessage.Screen -> AssistantBubble {
+                            ScreenReplyText(message.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            message.steps.forEachIndexed { stepIndex, step ->
+                                ScreenReplyText("${stepIndex + 1}. $step")
+                            }
+                            if (latest) {
+                                NarrationControls(voice.reading, voice.narrationMessage, onNarration)
+                                if (message.guideToResume != null) {
+                                    AssistantButton(
+                                        stringResource(R.string.screenshot_resume_guide),
+                                        onClick = {
+                                            voice.interrupt()
+                                            onResumeGuide(index)
+                                        },
+                                        primary = false
+                                    )
+                                }
+                            }
+                        }
                         ChatMessage.Waiting -> AssistantBubble {
                             AssistantBody(R.string.assist_waiting, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                            AssistantButton(stringResource(R.string.assist_stop), onClick = onStopReply, primary = false)
+                            AssistantButton(
+                                stringResource(if (screenshotRequest) R.string.screenshot_stop else R.string.assist_stop),
+                                onClick = onStopReply,
+                                primary = false
+                            )
                         }
                         ChatMessage.Stopped -> AssistantBubble {
-                            AssistantBody(R.string.assist_stopped, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            val label = if (screenshotRequest) R.string.screenshot_stopped else R.string.assist_stopped
+                            AssistantBody(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                             if (latest) {
-                                AssistantButton(stringResource(R.string.assist_retry), onClick = { retry(index) }, primary = false)
+                                val retryLabel = if (screenshotRequest) R.string.screenshot_retry_text else R.string.assist_retry
+                                AssistantButton(stringResource(retryLabel), onClick = { retry(index) }, primary = false)
                             }
                         }
                         ChatMessage.ServiceUnavailable -> AssistantBubble {
-                            AssistantBody(R.string.assist_unavailable)
+                            AssistantBody(if (screenshotRequest) R.string.screenshot_unavailable else R.string.assist_unavailable)
                             if (index == state.messages.lastIndex - 1) {
-                                AssistantButton(stringResource(R.string.assist_retry), onClick = { retry(index) }, primary = false)
+                                val retryLabel = if (screenshotRequest) R.string.screenshot_retry_text else R.string.assist_retry
+                                AssistantButton(stringResource(retryLabel), onClick = { retry(index) }, primary = false)
                             }
                         }
                     }
@@ -246,6 +290,24 @@ internal fun HomeScreen(
                     draft = state.question,
                     onTranscript = onQuestionChange
                 )
+                if (state.screenshot != null || state.preparingScreenshot) {
+                    ScreenshotDraft(
+                        screenshot = state.screenshot,
+                        preparing = state.preparingScreenshot,
+                        onPreview = {
+                            voice.interrupt()
+                            onBeforeLeavingChat()
+                            showScreenshotPreview = true
+                        },
+                        onRemove = {
+                            showScreenshotPreview = false
+                            onRemoveScreenshot()
+                        }
+                    )
+                }
+                if (state.screenshotError) {
+                    AssistantBody(R.string.screenshot_invalid, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
                 ChatComposer(
                     state = state,
                     modifier = Modifier.fillMaxWidth(),
@@ -255,20 +317,35 @@ internal fun HomeScreen(
                     },
                     onAttach = {
                         voice.interrupt()
-                        showScreenshotPreview = true
+                        onBeforeLeavingChat()
+                        screenshotPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     onSend = {
                         voice.cancelInput()
                         voice.interrupt()
-                        onSend()
+                        if (state.screenshot == null) {
+                            onSend(null)
+                        } else {
+                            onBeforeLeavingChat()
+                            showScreenshotPreview = true
+                        }
                     }
                 )
             }
         }
     }
 
-    if (showScreenshotPreview) {
-        ScreenshotPreview(onDismiss = { showScreenshotPreview = false })
+    val screenshot = state.screenshot
+    if (showScreenshotPreview && screenshot != null) {
+        ScreenshotPreview(
+            screenshot = screenshot,
+            canSend = state.canSend,
+            onConfirm = {
+                showScreenshotPreview = false
+                onSend(screenshot)
+            },
+            onDismiss = { showScreenshotPreview = false }
+        )
     }
 }
 

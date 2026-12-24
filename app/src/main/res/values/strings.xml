@@ -16,7 +16,20 @@
     <string name="attach_screenshot">Đính kèm ảnh</string>
     <string name="send_question">Gửi câu hỏi</string>
     <string name="screenshot_preview_title">Ảnh màn hình</string>
-    <string name="screenshot_preview_body">Bạn sẽ có thể chọn ảnh và xem lại trước khi gửi. Bản thử nghiệm chưa chọn hay gửi ảnh.</string>
+    <string name="screenshot_preview_body">Ảnh và câu hỏi sẽ được gửi đến máy chủ hỗ trợ để phân tích. Ảnh có thể được gửi đến Gemini. Hãy bỏ ảnh nếu có thông tin riêng tư.</string>
+    <string name="screenshot_view">Xem ảnh</string>
+    <string name="screenshot_remove">Bỏ ảnh</string>
+    <string name="screenshot_cancel">Hủy chọn ảnh</string>
+    <string name="screenshot_preparing">Đang chuẩn bị ảnh…</string>
+    <string name="screenshot_invalid">Không mở được ảnh. Hãy chọn ảnh PNG hoặc JPEG dưới 16 MB, hoặc tiếp tục bằng chữ.</string>
+    <string name="screenshot_add_question">Nhập câu hỏi để gửi cùng ảnh.</string>
+    <string name="screenshot_confirm">Gửi ảnh và câu hỏi</string>
+    <string name="screenshot_attached">Có ảnh đính kèm</string>
+    <string name="screenshot_stop">Dừng gửi yêu cầu</string>
+    <string name="screenshot_stopped">Đã dừng chờ trả lời. Bạn có thể gửi lại câu hỏi bằng chữ.</string>
+    <string name="screenshot_retry_text">Thử lại chỉ bằng chữ</string>
+    <string name="screenshot_unavailable">Không nhận được phân tích ảnh. Bạn có thể thử lại chỉ bằng chữ hoặc dùng hướng dẫn có sẵn.</string>
+    <string name="screenshot_resume_guide">Tiếp tục hướng dẫn trước</string>
     <string name="common_problems">Vấn đề thường gặp</string>
     <string name="preferences">Cài đặt</string>
 
@@ -131,7 +144,7 @@
     <string name="speed_normal">Vừa</string>
     <string name="speed_fast">Nhanh</string>
     <string name="privacy_title">Quyền riêng tư</string>
-    <string name="privacy_description">Khi bạn gửi câu hỏi, dịch vụ hỗ trợ có thể nhận câu hỏi và vài tin nhắn gần nhất để hiểu ngữ cảnh. Ứng dụng chỉ lưu bước hướng dẫn và tốc độ đọc trên thiết bị. Dịch vụ giọng nói của Android có thể dùng mạng.</string>
+    <string name="privacy_description">Dịch vụ hỗ trợ có thể nhận câu hỏi và vài tin nhắn gần nhất. Ảnh chỉ được gửi sau khi bạn xác nhận. Ứng dụng chỉ lưu bước hướng dẫn và tốc độ đọc trên thiết bị. Dịch vụ giọng nói của Android có thể dùng mạng.</string>
     <string name="voice_cancel">Hủy ghi âm</string>
     <string name="voice_listening">Đang nghe…</string>
     <string name="voice_processing">Đang chuyển lời nói thành chữ…</string>

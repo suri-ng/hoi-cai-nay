@@ -27,6 +27,8 @@ Invoke-RestMethod http://127.0.0.1:8000/assist -Method Post `
 | Guide reply | `200` with `{"status":"guide","guide_id":"text_size","message":"Ta cùng chỉnh chữ to hơn cho dễ đọc nhé."}` |
 | Clarification | `200` with `{"status":"clarify","message":"Bạn mất tiếng lúc nào?","options":["Khi gọi","Khi phát video"]}` |
 | Unsupported reply | `200` with `{"status":"unsupported","message":"…"}` |
+| Screenshot reply | `200` with `{"status":"screen","message":"…","steps":["…"]}`. Android numbers the one or two steps and reads them aloud. |
+| Request exceeds the body limit | `413` with `{"code":"request_too_large"}` |
 | Invalid JSON or fields | `422` with `{"code":"invalid_request"}` |
 | Provider timeout or unavailability | `503` with `{"code":"provider_timeout"}` or `{"code":"provider_unavailable"}` |
 
@@ -42,7 +44,7 @@ Write your tone, wording, and reply rules in `backend/system_prompt.local.md`. T
 
 To activate Gemini later, set `GEMINI_API_KEY` in the backend process environment, fill in the prompt file, select the Gemini provider, and restart Uvicorn. API keys stay on the backend. The adapter sends the latest question and bounded context with `store: false`, and each request has an output-token limit. [Gemini interaction storage settings](https://aistudio.google.com/docs/interactions-overview#data-storage-retention)
 
-The Stage 7 automated tests use the mock provider or a fake HTTP transport.
+The automated tests use the mock provider or a fake HTTP transport. For a screenshot request, Android submits one optional `screenshot` object with `mime_type: "image/jpeg"` and base64 `data`. Both sides enforce a 1 MiB JPEG limit and a 1,600-pixel maximum edge. The backend caps the JSON body before parsing it and validates the image bytes before forwarding. Gemini receives the image inline with the question and text history. The app and server keep the attachment in memory for the request and exclude it from chat history and retries. A disconnected image request cancels the backend's pending provider call.
 
 ## Stage 7 Android checkpoint
 
@@ -62,5 +64,9 @@ To test **Dừng trả lời** and **Thử lại** with an eight-second mock del
 $env:HOICAINAY_ASSIST_PROVIDER = 'mock'
 .\.venv\Scripts\python.exe -m uvicorn test_main:delayed_mock_app --factory --host 127.0.0.1 --port 8000
 ```
+
+## Stage 8 Android checkpoint
+
+With the mock backend running, tap **Đính kèm ảnh** to choose a PNG or JPEG screenshot. You can tap **Xem ảnh** to preview it or **Bỏ ảnh** to remove it. Enter a question and tap Send, then confirm **Gửi ảnh và câu hỏi**. The mock acknowledges the upload and asks for the heading it could not verify. If you were following a bundled guide, **Tiếp tục hướng dẫn trước** returns to its current step. For the delayed mock, **Dừng gửi yêu cầu** stops waiting and **Thử lại chỉ bằng chữ** leaves the image out of the next request.
 
 Release builds use bundled guides by default. Set `-PhoiCaiNayReleaseApiUrl=https://example.com/` at build time to configure a release endpoint. That URL is public configuration. Keep any future provider credentials in server-side environment variables.

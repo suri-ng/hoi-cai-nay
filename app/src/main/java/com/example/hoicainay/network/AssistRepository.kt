@@ -18,6 +18,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.POST
 import java.io.IOException
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -33,6 +34,7 @@ internal sealed interface AssistResult {
     data class Guide(val topic: GuideTopic, val message: String, val stepId: String? = null) : AssistResult
     data class Clarification(val message: String, val options: List<String>) : AssistResult
     data class Unsupported(val message: String) : AssistResult
+    data class Screen(val message: String, val steps: List<String>) : AssistResult
     data object Disabled : AssistResult
     data object Unavailable : AssistResult
 }
@@ -55,7 +57,8 @@ internal class AssistRepository(baseUrl: String, client: OkHttpClient = createAs
     suspend fun ask(
         question: String,
         history: List<AssistTurn> = emptyList(),
-        activeGuide: GuideTopic? = null
+        activeGuide: GuideTopic? = null,
+        screenshotJpeg: ByteArray? = null
     ): AssistResult {
         val service = api ?: return AssistResult.Disabled
         val payload = buildJsonObject {
@@ -71,6 +74,12 @@ internal class AssistRepository(baseUrl: String, client: OkHttpClient = createAs
                 })
             }
             if (activeGuide != null) put("active_guide_id", activeGuide.id)
+            if (screenshotJpeg != null) {
+                put("screenshot", buildJsonObject {
+                    put("mime_type", "image/jpeg")
+                    put("data", Base64.getEncoder().encodeToString(screenshotJpeg))
+                })
+            }
         }
         return try {
             val response = service.assist(payload)
@@ -78,7 +87,7 @@ internal class AssistRepository(baseUrl: String, client: OkHttpClient = createAs
                 response.errorBody()?.close()
                 return AssistResult.Unavailable
             }
-            response.body()?.toResult() ?: AssistResult.Unavailable
+            response.body()?.toResult(hasScreenshot = screenshotJpeg != null) ?: AssistResult.Unavailable
         } catch (_: IOException) {
             AssistResult.Unavailable
         } catch (_: SerializationException) {
@@ -95,7 +104,7 @@ private fun createAssistClient(): OkHttpClient = OkHttpClient.Builder()
     .followRedirects(false)
     .build()
 
-private fun JsonObject.toResult(): AssistResult {
+private fun JsonObject.toResult(hasScreenshot: Boolean): AssistResult {
     val message = stringField("message")?.trim()
     if (message.isNullOrEmpty() || message.length > MAX_REPLY_LENGTH) return AssistResult.Unavailable
 
@@ -131,6 +140,17 @@ private fun JsonObject.toResult(): AssistResult {
                 return AssistResult.Unavailable
             }
             AssistResult.Clarification(message, options)
+        }
+        "screen" -> {
+            if (!hasScreenshot || keys != setOf("status", "message", "steps")) return AssistResult.Unavailable
+            val items = this["steps"] as? JsonArray ?: return AssistResult.Unavailable
+            if (items.size !in 1..2) return AssistResult.Unavailable
+            val steps = items.map {
+                val step = (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()
+                if (step.isNullOrEmpty() || step.length > MAX_CHOICE_LENGTH) return AssistResult.Unavailable
+                step
+            }
+            AssistResult.Screen(message, steps)
         }
         "unsupported" -> if (keys == setOf("status", "message")) {
             AssistResult.Unsupported(message)

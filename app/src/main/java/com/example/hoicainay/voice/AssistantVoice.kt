@@ -28,6 +28,20 @@ private const val WAIT_FOR_VOICE_MS = 12_000L
 
 internal enum class SpeechCapture { IDLE, LISTENING, PROCESSING }
 
+@StringRes
+internal fun recognitionErrorMessage(error: Int): Int = when (error) {
+    SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH -> R.string.voice_no_match
+    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> R.string.voice_network_error
+    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+        R.string.voice_language_unavailable
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> R.string.voice_permission_denied
+    else -> R.string.voice_try_again
+}
+
+@StringRes
+internal fun vietnameseNarrationError(availability: Int): Int? =
+    R.string.narration_language_unavailable.takeIf { availability < TextToSpeech.LANG_AVAILABLE }
+
 /** Owns one short recognition session or one narration at a time. Called on the main thread. */
 internal class AssistantVoice(private val context: Context) {
     var capture by mutableStateOf(SpeechCapture.IDLE)
@@ -130,16 +144,7 @@ internal class AssistantVoice(private val context: Context) {
                 override fun onError(error: Int) {
                     if (recognizer !== session) return
                     releaseInput(cancel = false)
-                    inputMessage = when (error) {
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH ->
-                            R.string.voice_no_match
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            R.string.voice_network_error
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> R.string.voice_language_unavailable
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> R.string.voice_permission_denied
-                        else -> R.string.voice_try_again
-                    }
+                    inputMessage = recognitionErrorMessage(error)
                 }
 
                 override fun onReadyForSpeech(params: Bundle?) = Unit
@@ -160,7 +165,13 @@ internal class AssistantVoice(private val context: Context) {
         val session = recognizer ?: return
         if (capture != SpeechCapture.LISTENING) return
         awaitResult()
-        session.stopListening()
+        try {
+            session.stopListening()
+        } catch (_: SecurityException) {
+            failInput(R.string.voice_permission_denied)
+        } catch (_: IllegalStateException) {
+            failInput(R.string.voice_try_again)
+        }
     }
 
     fun cancelInput(discardTranscript: Boolean = false) {
@@ -248,8 +259,9 @@ internal class AssistantVoice(private val context: Context) {
     private fun speak() {
         val request = narration ?: return
         val tts = engine ?: return
-        if (tts.setLanguage(Locale.forLanguageTag(VIETNAMESE)) < TextToSpeech.LANG_AVAILABLE) {
-            finishNarration(R.string.narration_language_unavailable)
+        val languageError = vietnameseNarrationError(tts.setLanguage(Locale.forLanguageTag(VIETNAMESE)))
+        if (languageError != null) {
+            finishNarration(languageError)
         } else if (tts.setSpeechRate(request.rate) != TextToSpeech.SUCCESS ||
             tts.speak(request.text, TextToSpeech.QUEUE_FLUSH, null, request.id) != TextToSpeech.SUCCESS
         ) {

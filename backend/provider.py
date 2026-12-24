@@ -2,7 +2,7 @@ import re
 import unicodedata
 from typing import Protocol
 
-from schemas import AssistReply, AssistRequest, ClarificationReply, GuideId, GuideReply, UnsupportedReply
+from schemas import AssistReply, AssistRequest, ClarificationReply, GuideId, GuideReply, ScreenReply, UnsupportedReply
 
 
 class AssistProvider(Protocol):
@@ -46,6 +46,11 @@ def normalized_words(text: str) -> str:
 
 class MockAssistProvider:
     async def assist(self, request: AssistRequest) -> AssistReply:
+        if request.screenshot is not None:
+            return ScreenReply(
+                message="Máy chủ thử nghiệm đã nhận ảnh. Tôi chưa xác định được nội dung trong ảnh.",
+                steps=["Cho tôi biết dòng chữ ở đầu màn hình để cùng tìm bước tiếp theo."],
+            )
         words = normalized_words(request.question)
         last = request.history[-1] if request.history else None
         if last and last.role == "assistant" and last.text == CALL_QUESTION:
